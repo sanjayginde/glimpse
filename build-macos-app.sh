@@ -52,6 +52,17 @@ else
   rm -rf .build "${APP_DIR}" icon.iconset
 fi
 
+# Calendar correctness suite (Tests/GlimpseTests): a single wrong date stops the build, so a broken
+# calendar can never be bundled or installed. Command Line Tools keep the Swift Testing macro plugin in
+# a "testing" subfolder SwiftPM doesn't search, so point the compiler at it when it's there.
+echo "Running calendar tests..."
+TESTING_PLUGINS="$(xcode-select -p)/usr/lib/swift/host/plugins/testing"
+if [ -d "${TESTING_PLUGINS}" ]; then
+  swift test -Xswiftc -plugin-path -Xswiftc "${TESTING_PLUGINS}"
+else
+  swift test
+fi
+
 echo "Building the app..."
 swift build -c release
 BUILD_DIR="$(swift build -c release --show-bin-path)"

@@ -9,6 +9,10 @@ Targets macOS 13+, Swift 6 strict concurrency, zero external dependencies.
 # Compile check (fast, no .app bundle)
 swift build
 
+# Calendar correctness suite (~30 s). build-macos-app.sh runs it first and stops on any failure.
+# With Command Line Tools, add: -Xswiftc -plugin-path -Xswiftc "$(xcode-select -p)/usr/lib/swift/host/plugins/testing"
+swift test
+
 # Clean build → produces "Glimpse.app"
 ./build-macos-app.sh
 
@@ -40,6 +44,7 @@ SwiftUI-native `MenuBarExtra` with `.window` style — no AppDelegate or NSStatu
 
 - `Sources/GlimpseApp.swift` — entry point, `DayProvider`, `MenuBarExtra` label
 - `Sources/CalendarView.swift` — SwiftUI calendar grid, week-row computation, all settings via `@AppStorage`
+- `Tests/GlimpseTests/CalendarDatesTests.swift` — every grid checked against an integer-arithmetic oracle (no Foundation dates): 1900–2200, all time zones, time zone changes mid-navigation, labels vs real weekdays
 
 ## AppStorage Keys
 
@@ -57,6 +62,8 @@ Swift 6 strict concurrency. `DayProvider` is `@MainActor`. Notification callback
 ## Gotchas
 
 - `cal.firstWeekday` set explicitly in `buildWeekRows` — locale default may be Monday, breaking the Sun–Sat grid
+- The displayed month is stored as era/year/month `DateComponents`, never a `Date` — a stored `Date` is a fixed instant, so after a time zone change (e.g. Dubai → Qatar) it reads as the last day of the previous month, `byAdding: .month` then clamps to the 30th, and the grid draws a month shifted by a day (17 Jan 2027 shown as Monday). `buildWeekRows` also snaps its input to the 1st. The month helpers (`currentYearMonth`, `firstDay`, `shiftedMonth`, `monthTitle`, `rotatedWeekdaySymbols`) and `buildWeekRows` take `calendar:`/`now:` so tests pin zones without touching global state — keep date logic in them, not in the view
+- Swift Testing's macro plugin ships with Command Line Tools but in `usr/lib/swift/host/plugins/testing/`, which SwiftPM doesn't search — hence the `-plugin-path` flag in `build-macos-app.sh`
 - Monday start computes week numbers with `Calendar(identifier: .iso8601)` — not just `minimumDaysInFirstWeek = 4` on `Calendar.current`, which is wrong for Persian/Hebrew/Islamic system calendars; Sunday/Saturday keep the current calendar's rule
 - Dates and weekday labels follow the system locale only because `Info.plist` has no `CFBundleDevelopmentRegion` — adding it (with no `.lproj` folders) makes `Locale.current` resolve to `en_<region>` and the calendar turns English
 - `SMAppService.mainApp.register()` silently fails when run outside `/Applications`; use `--install` flag for testing login item

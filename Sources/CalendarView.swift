@@ -15,9 +15,14 @@ struct CalendarWeekRow: Identifiable {
     let days: [CalendarDay]
 }
 
-func buildWeekRows(for monthStart: Date, firstWeekday: Int = 1) -> [CalendarWeekRow] {
-    var cal = Calendar.current
+// `calendar` and `now` are parameters so Tests/ can pin a time zone and date; the view passes the defaults
+func buildWeekRows(for date: Date, firstWeekday: Int = 1,
+                   calendar: Calendar = .current, now: Date = Date()) -> [CalendarWeekRow] {
+    var cal = calendar
     cal.firstWeekday = firstWeekday
+    // Snap to the 1st: every offset below assumes it. Any other day of the month shifts the whole
+    // grid (Jan 30, 2027 drew Jan 1 on a Saturday and padded with "25–29" instead of Dec 28–31)
+    guard let monthStart = cal.dateInterval(of: .month, for: date)?.start else { return [] }
     // Monday start → ISO 8601 week numbers. A separate calendar, since Calendar.current may be
     // Persian, Hebrew, etc., which number weeks from their own new year
     var weekCal = cal
@@ -45,7 +50,7 @@ func buildWeekRows(for monthStart: Date, firstWeekday: Int = 1) -> [CalendarWeek
     for d in 1...daysInMonth {
         guard let date = cal.date(byAdding: .day, value: d - 1, to: monthStart) else { continue }
         cells.append(.init(id: "c\(d)", dayNumber: d, isCurrentMonth: true,
-                           isToday: cal.isDateInToday(date), weekdayIndex: 0))
+                           isToday: cal.isDate(date, inSameDayAs: now), weekdayIndex: 0))
     }
 
     var nd = 1
@@ -67,10 +72,47 @@ func buildWeekRows(for monthStart: Date, firstWeekday: Int = 1) -> [CalendarWeek
     }
 }
 
+// ── Displayed-month state ─────────────────────────────────────────────────────
+// The month on screen is era/year/month components, never a Date. A Date is a fixed instant: open the
+// popup in Dubai and travel to Qatar, and "Nov 1 00:00 +04" reads as Oct 31 23:00 +03 — month steps
+// then clamp to the 30th and the grid shifts a day (17 Jan 2027 drawn as a Monday). Components are
+// re-resolved against the calendar in effect at each render. Internal, not private, so Tests/ run
+// exactly this code.
+
+// Era too, or a Japanese system calendar can't tell Reiwa 1 from Heisei 1
+func currentYearMonth(now: Date = Date(), calendar: Calendar = .current) -> DateComponents {
+    calendar.dateComponents([.era, .year, .month], from: now)
+}
+
+func firstDay(of month: DateComponents, calendar: Calendar = .current) -> Date {
+    calendar.date(from: month) ?? Date()  // buildWeekRows snaps any date to its month, so the fallback can't skew the grid
+}
+
+func shiftedMonth(_ month: DateComponents, by delta: Int, calendar: Calendar = .current) -> DateComponents {
+    guard let moved = calendar.date(byAdding: .month, value: delta, to: firstDay(of: month, calendar: calendar))
+    else { return month }
+    return currentYearMonth(now: moved, calendar: calendar)
+}
+
+func monthTitle(for month: DateComponents, calendar: Calendar = .current, locale: Locale = .current) -> String {
+    let f = DateFormatter()
+    f.locale = locale      // first: setting the locale resets the formatter's calendar
+    f.calendar = calendar  // same calendar and zone as the grid, so title and days agree
+    f.timeZone = calendar.timeZone
+    f.setLocalizedDateFormatFromTemplate("MMMMyyyy")  // locale picks order and form, e.g. "2026年10月"
+    return f.string(from: firstDay(of: month, calendar: calendar))
+}
+
+// Weekday symbols are always Sunday-first; rotate so column 0 is the chosen first weekday
+func rotatedWeekdaySymbols(_ symbols: [String], firstWeekday: Int) -> [String] {
+    let offset = firstWeekday - 1
+    return Array(symbols[offset...] + symbols[..<offset])
+}
+
 struct CalendarView: View {
     // Observed only to re-render on day change, so the today highlight moves while the popup is open
     @ObservedObject var dayProvider: DayProvider
-    @State private var displayedMonth: Date = currentMonthStart()
+    @State private var displayedMonth: DateComponents = currentYearMonth()  // not a Date — see "Displayed-month state"
     @State private var isTitleHovered = false
     @AppStorage("showWeekNumbers") private var showWeekNumbers: Bool = true
     @AppStorage("showDateInIcon") private var showDateInIcon: Bool = true
@@ -80,12 +122,6 @@ struct CalendarView: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     private let dowMinScale: CGFloat = 0.8
 
-    private var headerTitle: String {
-        let f = DateFormatter()
-        f.setLocalizedDateFormatFromTemplate("MMMMyyyy")  // locale picks order and form, e.g. "2026年10月"
-        return f.string(from: displayedMonth)
-    }
-
     // Localized abbreviations, or single letters where they won't fit the 34pt column even scaled down
     private var dowLabels: [String] {
         let cal = Calendar.current
@@ -94,12 +130,14 @@ struct CalendarView: View {
             ($0 as NSString).size(withAttributes: [.font: font]).width <= 34 / dowMinScale
         }
         let all = fits ? cal.shortStandaloneWeekdaySymbols : cal.veryShortStandaloneWeekdaySymbols
-        let offset = firstWeekday - 1
-        return Array(all[offset...] + all[..<offset])
+        return rotatedWeekdaySymbols(all, firstWeekday: firstWeekday)
     }
 
     var body: some View {
-        let rows = buildWeekRows(for: displayedMonth, firstWeekday: firstWeekday)
+        // One calendar snapshot per render, so the title and the grid always use the same time zone
+        let cal = Calendar.current
+        let rows = buildWeekRows(for: firstDay(of: displayedMonth, calendar: cal), firstWeekday: firstWeekday, calendar: cal)
+        let title = monthTitle(for: displayedMonth, calendar: cal)
         VStack(spacing: 4) {
 
             // ── Month navigation ──────────────────────────────────────
@@ -107,7 +145,7 @@ struct CalendarView: View {
                 navButton(systemImage: "chevron.left") { goMonth(-1) }
                 Spacer()
                 Button(action: goToToday) {
-                    Text(headerTitle)
+                    Text(title)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(isTitleHovered ? Color.accentColor : Color.primary)
                 }
@@ -189,7 +227,7 @@ struct CalendarView: View {
         .padding(8)
         .frame(width: showWeekNumbers ? 274 : 254)
         .onAppear {
-            displayedMonth = currentMonthStart()
+            displayedMonth = currentYearMonth()
             applyAppearance(alwaysDark: alwaysDarkMode)
             launchAtLogin = SMAppService.mainApp.status == .enabled
         }
@@ -270,19 +308,12 @@ struct CalendarView: View {
     }
 
     private func goMonth(_ delta: Int) {
-        if let next = Calendar.current.date(byAdding: .month, value: delta, to: displayedMonth) {
-            displayedMonth = next
-        }
+        displayedMonth = shiftedMonth(displayedMonth, by: delta)
     }
 
     private func goToToday() {
-        displayedMonth = currentMonthStart()
+        displayedMonth = currentYearMonth()
     }
-}
-
-private func currentMonthStart() -> Date {
-    let c = Calendar.current
-    return c.date(from: c.dateComponents([.year, .month], from: Date()))!
 }
 
 // ── Two-finger trackpad swipe → month navigation ────────────────────────────
