@@ -14,6 +14,7 @@ on:
       - "Sources/**"
       - "Resources/**"
       - "Package.swift"
+      - "Tests/**"
       - "build-macos-app.sh"
       - ".github/workflows/release.yml"
   workflow_dispatch:
@@ -41,6 +42,11 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
+
+      # PRs only: a release is never blocked by a test, and pushes that touch only Tests/ don't release
+      - name: Run tests
+        if: github.event_name == 'pull_request'
+        run: swift test
 
       - name: Import signing certificate
         id: signing

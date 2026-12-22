@@ -9,6 +9,9 @@ Targets macOS 13+, Swift 6 strict concurrency, zero external dependencies.
 # Compile check (fast, no .app bundle)
 swift build
 
+# Calendar date tests (~1 s; also run by CI on pull requests, not by build-macos-app.sh)
+swift test
+
 # Clean build → produces "Glimpse.app"
 ./build-macos-app.sh
 
@@ -40,6 +43,7 @@ SwiftUI-native `MenuBarExtra` with `.window` style — no AppDelegate or NSStatu
 
 - `Sources/GlimpseApp.swift` — entry point, `DayProvider`, `MenuBarExtra` label
 - `Sources/CalendarView.swift` — SwiftUI calendar grid, week-row computation, all settings via `@AppStorage`
+- `Tests/GlimpseTests/CalendarTests.swift` — grids checked against an integer-arithmetic oracle (no Foundation dates), plus one regression test per past date bug
 
 ## AppStorage Keys
 
@@ -57,6 +61,7 @@ Swift 6 strict concurrency. `DayProvider` is `@MainActor`. Notification callback
 ## Gotchas
 
 - `cal.firstWeekday` set explicitly in `buildWeekRows` — locale default may be Monday, breaking the Sun–Sat grid
+- The displayed month is stored as era/year/month `DateComponents`, never a `Date` — a `Date` is a fixed instant, so after a westward time zone change it reads as the previous month's last day and month steps clamp to the 30th, shifting the grid a day. Keep date logic in the free functions that take `calendar:`/`now:` (`buildWeekRows`, `shiftedMonth`, `monthTitle`, …) so tests can pin a zone
 - Monday start computes week numbers with `Calendar(identifier: .iso8601)` — not just `minimumDaysInFirstWeek = 4` on `Calendar.current`, which is wrong for Persian/Hebrew/Islamic system calendars; Sunday/Saturday keep the current calendar's rule
 - Dates and weekday labels follow the system locale only because `Info.plist` has no `CFBundleDevelopmentRegion` — adding it (with no `.lproj` folders) makes `Locale.current` resolve to `en_<region>` and the calendar turns English
 - `SMAppService.mainApp.register()` silently fails when run outside `/Applications`; use `--install` flag for testing login item
